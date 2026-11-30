@@ -164,10 +164,18 @@ async fn run(
     lifecycle::account(a, vec![account], "account_export", move |a| async move {
         let _authentication = authentication;
         let _claim = claim;
-        let saved =
-            a.store.export_account_save(account).await.map_err(|_| {
-                internal("Account export snapshot validation failed; contact support.")
-            })?;
+        let saved = a.store.export_account_save(account).await.map_err(|error| {
+            if error.is::<crate::store::world_events::UnsettledWorldEvents>() {
+                Failure(
+                    StatusCode::CONFLICT,
+                    "Your account is still saving recent game activity. Wait a few seconds, then retry export while out of the game.",
+                )
+            } else {
+                let stage = "Account export snapshot validation failed; contact support.";
+                tracing::error!(account, stage, error = format!("{error:#}"), "account export failed");
+                Failure(StatusCode::INTERNAL_SERVER_ERROR, stage)
+            }
+        })?;
         let mut body = Bounded(Vec::new());
         serde_json::to_writer(&mut body, &saved).map_err(|_| {
             internal("Account export serialization/32 MiB limit failed; contact support.")
